@@ -1,7 +1,9 @@
 const STATE = {
+    START_MENU: 'START_MENU',
     MENU: 'MENU',
     SETTINGS: 'SETTINGS',
     CONTROLS_CONFIG: 'CONTROLS_CONFIG',
+    ONLINE_MENU: 'ONLINE_MENU',
     PLAYING: 'PLAYING',
     ROUND_PAUSE: 'ROUND_PAUSE',
     GAME_OVER: 'GAME_OVER',
@@ -9,7 +11,7 @@ const STATE = {
 
 class GameState {
     constructor() {
-        this.current = STATE.MENU;
+        this.current = STATE.START_MENU;
         this.pauseTimer = 0;
         this.roundMessage = '';
         this.winScore = 5;

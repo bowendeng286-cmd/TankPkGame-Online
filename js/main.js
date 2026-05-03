@@ -28,6 +28,8 @@ const renderer = new Renderer(ctx);
 const particles = new ParticleSystem();
 const gameState = new GameState();
 const menu = new Menu();
+const modeSelectMenu = new ModeSelectMenu();
+const onlineLobbyMenu = new OnlineLobbyMenu();
 const controlsConfigUI = new ControlsConfigUI();
 
 // 初始化完成后再设置resize监听和首次调用
@@ -63,6 +65,7 @@ var roundMessageAnim = {
     startedAt: 0
 };
 var frameNow = performance.now();
+var activeOnlineSession = null;
 
 function syncRoundMessageAnimation(now, forceReset) {
     const isRoundMessageState = gameState.current === STATE.ROUND_PAUSE || gameState.current === STATE.GAME_OVER;
@@ -148,8 +151,172 @@ function useMenuCanvasForCurrentInput() {
     useBaseUiCanvas();
 }
 
-function randomizeRoundMapSize() {
+function randomizeRoundMapSize(mapSizeSettings) {
+    const settings = normalizeMapSizeSettings(mapSizeSettings || getMapSizeSettings());
+    const cols = randInt(settings.minCols, settings.maxCols);
+    const rows = randInt(settings.minRows, settings.maxRows);
+    setMapSize(cols, rows);
+    fitCanvas();
+}
+
+function applyLocalDefaultMapSize() {
     const mapSizeSettings = getMapSizeSettings();
+    const cols = randInt(mapSizeSettings.minCols, mapSizeSettings.maxCols);
+    const rows = randInt(mapSizeSettings.minRows, mapSizeSettings.maxRows);
+    setMapSize(cols, rows);
+    fitCanvas();
+}
+
+function useOnlineRoundMapSize(mapSizeSettings) {
+    randomizeRoundMapSize(mapSizeSettings);
+}
+
+function captureOnlineSnapshot() {
+    if (!config || !config.online) return null;
+    return {
+        maze: maze ? {
+            walls: maze.walls,
+            hWalls: maze.hWalls,
+            vWalls: maze.vWalls,
+            cols: maze.cols,
+            rows: maze.rows
+        } : null,
+        tanks: tanks.map((tank) => ({
+            x: tank.x,
+            y: tank.y,
+            angle: tank.angle,
+            color: tank.color,
+            id: tank.id,
+            alive: tank.alive,
+            score: tank.score,
+            shootTimer: tank.shootTimer,
+            speed: tank.speed,
+            turnSpeed: tank.turnSpeed,
+            mouseControl: tank.mouseControl,
+            keyboardMapIndex: tank.keyboardMapIndex,
+            specialWeapon: tank.specialWeapon,
+            input: tank.input,
+            isAI: tank.isAI,
+            onlinePlayerId: tank.onlinePlayerId,
+            displayName: tank.displayName
+        })),
+        bullets: bullets.map((bullet) => ({
+            x: bullet.x,
+            y: bullet.y,
+            vx: bullet.vx,
+            vy: bullet.vy,
+            radius: bullet.radius,
+            ownerId: bullet.ownerId,
+            bounces: bullet.bounces,
+            maxBounces: bullet.maxBounces,
+            alive: bullet.alive,
+            lifetime: bullet.lifetime
+        })),
+        muzzleFlashes: muzzleFlashes.map((flash) => ({
+            x: flash.x,
+            y: flash.y,
+            timer: flash.timer
+        })),
+        pickups: pickups.map((pickup) => ({
+            id: pickup.id,
+            type: pickup.type,
+            x: pickup.x,
+            y: pickup.y,
+            radius: pickup.radius,
+            spawnTime: pickup.spawnTime,
+            landed: pickup.landed,
+            alive: pickup.alive
+        })),
+        laserShots: laserShots.map((shot) => ({
+            ownerId: shot.ownerId,
+            speed: shot.speed,
+            tailLength: shot.tailLength,
+            beamWidth: shot.beamWidth,
+            radius: shot.radius,
+            distance: shot.distance,
+            prevDistance: shot.prevDistance,
+            alive: shot.alive,
+            totalLength: shot.totalLength,
+            bounceCount: shot.bounceCount,
+            segments: shot.segments,
+            bouncePoints: shot.bouncePoints
+        })),
+        particles: particles.particles.map((particle) => ({
+            x: particle.x,
+            y: particle.y,
+            vx: particle.vx,
+            vy: particle.vy,
+            life: particle.life,
+            maxLife: particle.maxLife,
+            decay: particle.decay,
+            size: particle.size,
+            grow: particle.grow,
+            color: particle.color,
+            shape: particle.shape,
+            lineWidth: particle.lineWidth,
+            angle: particle.angle,
+            spin: particle.spin,
+            drag: particle.drag
+        })),
+        gameState: {
+            current: gameState.current,
+            pauseTimer: gameState.pauseTimer,
+            roundMessage: gameState.roundMessage,
+            winScore: gameState.winScore
+        },
+        pendingVictoryTimer,
+        pendingWinnerId
+    };
+}
+
+function applyOnlineSnapshot(snapshot) {
+    if (!snapshot) return;
+    if (snapshot.maze) {
+        maze = snapshot.maze;
+        if (maze.cols && maze.rows && (COLS !== maze.cols || ROWS !== maze.rows)) {
+            setMapSize(maze.cols, maze.rows);
+            fitCanvas();
+        }
+    }
+    tanks = (snapshot.tanks || []).map((tank) => {
+        const next = new Tank(tank.x, tank.y, tank.angle, tank.color, tank.id);
+        Object.assign(next, tank);
+        return next;
+    });
+    bullets = (snapshot.bullets || []).map((bullet) => {
+        const next = new Bullet(bullet.x, bullet.y, 0, bullet.ownerId);
+        Object.assign(next, bullet);
+        return next;
+    });
+    muzzleFlashes = (snapshot.muzzleFlashes || []).map((flash) => ({
+        x: flash.x,
+        y: flash.y,
+        timer: flash.timer
+    }));
+    pickups = (snapshot.pickups || []).map((pickup) => Object.assign({}, pickup));
+    laserShots = (snapshot.laserShots || []).map((shot) => {
+        const next = Object.assign(new LaserShot(0, 0, 0, shot.ownerId, snapshot.maze ? snapshot.maze.walls : []), shot);
+        return next;
+    });
+    particles.particles = (snapshot.particles || []).map((particle) => new Particle(particle));
+    if (snapshot.gameState) {
+        gameState.current = snapshot.gameState.current || gameState.current;
+        gameState.pauseTimer = snapshot.gameState.pauseTimer || 0;
+        gameState.roundMessage = snapshot.gameState.roundMessage || '';
+        gameState.winScore = snapshot.gameState.winScore || gameState.winScore;
+    }
+    pendingVictoryTimer = snapshot.pendingVictoryTimer != null ? snapshot.pendingVictoryTimer : pendingVictoryTimer;
+    pendingWinnerId = snapshot.pendingWinnerId != null ? snapshot.pendingWinnerId : pendingWinnerId;
+    config = config || {};
+    config.online = true;
+}
+
+function resetNonOnlineState() {
+    activeOnlineSession = null;
+    clearRandomSeed();
+}
+
+function randomizeLocalRoundMapSize() {
     const cols = randInt(mapSizeSettings.minCols, mapSizeSettings.maxCols);
     const rows = randInt(mapSizeSettings.minRows, mapSizeSettings.maxRows);
     setMapSize(cols, rows);
@@ -266,8 +433,8 @@ function collectPickups() {
     pickups = pickups.filter(pickup => pickup.alive);
 }
 
-function startRound() {
-    randomizeRoundMapSize();
+function startRound(mapSizeSettings) {
+    randomizeRoundMapSize(mapSizeSettings);
     maze = generateMaze();
     bullets = [];
     pickups = [];
@@ -359,7 +526,10 @@ function applyHumanControlScheme(tank, playerIndex, cfg) {
 
 // ===== 开始游戏 =====
 function startGame(cfg) {
+    clearRandomSeed();
     menu.deactivate();  // 移除菜单的触摸事件监听器
+    modeSelectMenu.deactivate();
+    onlineLobbyMenu.deactivate();
     input.reset();
     config = cfg;
     gameState.winScore = cfg.winScore;
@@ -387,8 +557,116 @@ function startGame(cfg) {
     startRound();
 }
 
+function startOnlineGame(cfg) {
+    activeOnlineSession = Online;
+    setRandomSeed(cfg.seed);
+    menu.deactivate();
+    modeSelectMenu.deactivate();
+    onlineLobbyMenu.deactivate();
+    input.reset();
+    config = cfg;
+    gameState.winScore = cfg.winScore;
+    tanks = [];
+    pickups = [];
+    laserShots = [];
+    aiControllers = [];
+    bullets = [];
+    particles.clear();
+    muzzleFlashes = [];
+    pendingVictoryTimer = null;
+    pendingWinnerId = -1;
+    maze = null;
+    if (cfg.mapSizeSettings) {
+        setMapSize(cfg.mapSizeSettings.minCols, cfg.mapSizeSettings.minRows);
+        fitCanvas();
+    }
+    tanks = [];
+    const total = cfg.playerCount || (cfg.playerIds ? cfg.playerIds.length : 0);
+    const isHost = Online.room && String(Online.room.ownerId) === String(Online.playerId);
+    gameState.pauseTimer = 0;
+    gameState.roundMessage = '';
+    gameState.transitionTo(STATE.PLAYING);
+    for (let i = 0; i < total; i++) {
+        const t = new Tank(0, 0, 0, Theme.colors.tanks[i % Theme.colors.tanks.length], i);
+        t.isAI = false;
+        t.onlinePlayerId = cfg.playerIds ? cfg.playerIds[i] : String(i + 1);
+        if (String(t.onlinePlayerId) === String(Online.playerId)) {
+            applyHumanControlScheme(t, 0, { humanCount: 1, singleControlMode: cfg.singleControlMode });
+        }
+        tanks.push(t);
+    }
+    if (input.touchEnabled) input.updateLayout(1);
+    if (isHost) {
+        startRound(cfg.mapSizeSettings);
+        activeOnlineSession.sendSnapshot(captureOnlineSnapshot());
+    } else {
+        bullets = [];
+        pickups = [];
+        laserShots = [];
+        particles.clear();
+    }
+}
+
 // ===== 读取人类输入 =====
 function readHumanInput() {
+    if (config && config.online && activeOnlineSession) {
+        for (let i = 0; i < tanks.length; i++) {
+            const t = tanks[i];
+            const playerId = config.playerIds ? config.playerIds[i] : String(i + 1);
+            t.input = activeOnlineSession.getInputForPlayer(playerId);
+        }
+        const localTank = tanks.find((tank) => String(tank.onlinePlayerId) === String(activeOnlineSession.playerId));
+        if (localTank) {
+            if (input.touchEnabled) {
+                const joystick = input.joysticks[0];
+                const fireButton = input.fireButtons[0];
+                const moveRange = Math.max(joystick.maxDistance - joystick.deadZone, 1);
+                const touchMoveStrength = joystick.active
+                    ? clamp((joystick.distance - joystick.deadZone) / moveRange, 0, 1)
+                    : 0;
+                localTank._mouseTargetAngle = joystick.angle;
+                localTank._touchTargetControl = !!joystick.active;
+                localTank._touchMoveStrength = touchMoveStrength;
+                localTank.input = {
+                    forward: joystick.active && touchMoveStrength > 0,
+                    backward: false,
+                    left: false,
+                    right: false,
+                    fire: fireButton.active
+                };
+                localTank.mouseControl = joystick.active;
+            } else {
+                localTank._touchTargetControl = false;
+                localTank._touchMoveStrength = 0;
+                if (localTank.mouseControl) {
+                    const dx = input.mouseX - localTank.x;
+                    const dy = input.mouseY - localTank.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    localTank._mouseTargetAngle = Math.atan2(dy, dx);
+                    localTank.input = {
+                        forward: dist > MOUSE_DEAD_ZONE,
+                        backward: false,
+                        left: false,
+                        right: false,
+                        fire: input.mouseDown
+                    };
+                } else {
+                    const keyboardMapIndex = localTank.keyboardMapIndex != null ? localTank.keyboardMapIndex : 0;
+                    const km = KEY_MAPS[keyboardMapIndex] || KEY_MAPS[0];
+                    localTank.input = {
+                        forward: input.isDown(km.up),
+                        backward: input.isDown(km.down),
+                        left: input.isDown(km.left),
+                        right: input.isDown(km.right),
+                        fire: input.isDown(km.fire)
+                    };
+                }
+            }
+            activeOnlineSession.handleInput(localTank.input);
+        }
+        return;
+    }
+
     for (let i = 0; i < Math.min(config.humanCount, tanks.length); i++) {
         const t = tanks[i];
         t._touchTargetControl = false;
@@ -464,6 +742,12 @@ function readHumanInput() {
 // ===== 游戏更新 =====
 function updateGame(dt) {
     readHumanInput();
+    if (config && config.online && activeOnlineSession) {
+        activeOnlineSession.flushInputs();
+        if (!activeOnlineSession.isHost()) {
+            return;
+        }
+    }
     updatePickups(dt);
 
     // AI 更新
@@ -667,6 +951,10 @@ function updateGame(dt) {
             pendingWinnerId = -1;
         }
     }
+
+    if (config && config.online && activeOnlineSession && activeOnlineSession.isHost() && maze) {
+        activeOnlineSession.sendSnapshot(captureOnlineSnapshot());
+    }
 }
 
 // ===== 绘制 =====
@@ -704,8 +992,29 @@ function drawGame(now = frameNow) {
     }
 }
 
+function drawOnlineGame(now = frameNow) {
+    if (Online.lastSnapshot) {
+        applyOnlineSnapshot(Online.lastSnapshot);
+        Online.lastSnapshot = null;
+    }
+    if (!maze || !maze.walls || !tanks.length) {
+        renderer.clear();
+        renderer.drawGrid();
+        renderer.drawScreenTransitionOverlay(0.08);
+        ctx.save();
+        ctx.fillStyle = Theme.colors.text.primary;
+        ctx.font = 'bold 24px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(t('roomWaiting'), CANVAS_W / 2, CANVAS_H / 2);
+        ctx.restore();
+        return;
+    }
+    drawGame(now);
+}
+
 // ===== 主循环 =====
 var lastTime = 0;
+modeSelectMenu.activate(input);
 menu.activate(input);
 
 function gameLoop(timestamp) {
@@ -716,6 +1025,24 @@ function gameLoop(timestamp) {
     syncRoundMessageAnimation(frameNow);
 
     switch (gameState.current) {
+        case STATE.START_MENU:
+            useBaseUiCanvas();
+            modeSelectMenu.update();
+            modeSelectMenu.draw(ctx);
+            if (modeSelectMenu.done) {
+                const target = modeSelectMenu.result && modeSelectMenu.result.target;
+                modeSelectMenu.done = false;
+                if (target === STATE.MENU) {
+                    modeSelectMenu.deactivate();
+                    menu.activate(input);
+                    gameState.transitionTo(STATE.MENU);
+                } else if (target === STATE.ONLINE_MENU) {
+                    modeSelectMenu.deactivate();
+                    onlineLobbyMenu.activate(input);
+                    gameState.transitionTo(STATE.ONLINE_MENU);
+                }
+            }
+            break;
         case STATE.MENU:
             useMenuCanvasForCurrentInput();
             menu.update();
@@ -726,6 +1053,25 @@ function gameLoop(timestamp) {
             if (menu.openSettings) {
                 gameState.transitionTo(STATE.SETTINGS);
                 menu.openSettings = false;
+            }
+            break;
+        case STATE.ONLINE_MENU:
+            useMenuCanvasForCurrentInput();
+            onlineLobbyMenu.update();
+            onlineLobbyMenu.draw(ctx);
+            if (Online.shouldStartGame && !screenTransition.active) {
+                const cfg = Online.buildGameConfig();
+                Online.shouldStartGame = false;
+                beginScreenTransition(() => startOnlineGame(cfg), 0.22);
+            }
+            if (onlineLobbyMenu.done) {
+                const target = onlineLobbyMenu.result && onlineLobbyMenu.result.target;
+                onlineLobbyMenu.done = false;
+                if (target === STATE.START_MENU) {
+                    onlineLobbyMenu.deactivate();
+                    modeSelectMenu.activate(input);
+                    gameState.transitionTo(STATE.START_MENU);
+                }
             }
             break;
         case STATE.SETTINGS:
@@ -759,10 +1105,30 @@ function gameLoop(timestamp) {
             }
             break;
         case STATE.PLAYING:
+            if (config && config.online) {
+                updateGame(dt);
+                drawOnlineGame(frameNow);
+                break;
+            }
             updateGame(dt);
             drawGame(frameNow);
             break;
         case STATE.ROUND_PAUSE:
+            if (config && config.online && activeOnlineSession) {
+                if (activeOnlineSession.isHost()) {
+                    particles.update(dt);
+                    drawOnlineGame(frameNow);
+                    if (gameState.update(dt)) {
+                        startRound();
+                        gameState.transitionTo(STATE.PLAYING);
+                        syncRoundMessageAnimation(frameNow);
+                        activeOnlineSession.sendSnapshot(captureOnlineSnapshot());
+                    }
+                } else {
+                    drawOnlineGame(frameNow);
+                }
+                break;
+            }
             particles.update(dt);
             drawGame(frameNow);
             if (gameState.update(dt)) {
@@ -772,8 +1138,16 @@ function gameLoop(timestamp) {
             }
             break;
         case STATE.GAME_OVER:
-            gameState.pauseTimer += dt;
-            drawGame(frameNow);
+            if (config && config.online && activeOnlineSession) {
+                gameState.pauseTimer += dt;
+                drawOnlineGame(frameNow);
+                if (activeOnlineSession.isHost()) {
+                    activeOnlineSession.sendSnapshot(captureOnlineSnapshot());
+                }
+            } else {
+                gameState.pauseTimer += dt;
+                drawGame(frameNow);
+            }
             // 按 Enter 或点击屏幕返回菜单 (延迟0.5s防误触)
             if ((input.isDown('Enter') || input.consumeScreenTap()) && gameState.pauseTimer > 0.5 && !screenTransition.active) {
                 beginScreenTransition(() => {

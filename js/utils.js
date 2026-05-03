@@ -36,8 +36,36 @@ function closestPointOnSegment(p, a, b) {
 }
 
 // ===== RNG =====
-function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
-function randFloat(min, max) { return Math.random() * (max - min) + min; }
+var GameRandom = {
+    seeded: false,
+    state: 0,
+
+    setSeed(seed) {
+        let next = Number(seed);
+        if (!Number.isFinite(next)) next = Date.now();
+        this.state = (next >>> 0) || 0x6d2b79f5;
+        this.seeded = true;
+    },
+
+    clearSeed() {
+        this.seeded = false;
+        this.state = 0;
+    },
+
+    random() {
+        if (!this.seeded) return Math.random();
+        let t = (this.state += 0x6d2b79f5);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+};
+
+function setRandomSeed(seed) { GameRandom.setSeed(seed); }
+function clearRandomSeed() { GameRandom.clearSeed(); }
+function rngRandom() { return GameRandom.random(); }
+function randInt(min, max) { return Math.floor(rngRandom() * (max - min + 1)) + min; }
+function randFloat(min, max) { return rngRandom() * (max - min) + min; }
 function shuffle(arr) {
     for (let i = arr.length - 1; i > 0; i--) {
         const j = randInt(0, i);

@@ -127,7 +127,7 @@ class InputManager {
 
     _resolveInitialUiMode() {
         if (this.deviceProfile === 'mobile') return 'touch';
-        if (this.deviceProfile === 'desktop') return 'desktop';
+        if (this.deviceProfile === 'desktop' || this.deviceProfile === 'touch-desktop') return 'desktop';
 
         try {
             const saved = localStorage.getItem(UI_MODE_STORAGE_KEY);
@@ -138,7 +138,7 @@ class InputManager {
             console.warn('[InputManager] Failed to load UI mode:', e);
         }
 
-        return 'touch';
+        return this.deviceProfile === 'touch-desktop' ? 'desktop' : (this.canUseTouchUi ? 'touch' : 'desktop');
     }
 
     _saveUiMode(mode) {
